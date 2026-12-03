@@ -3,16 +3,14 @@ package com.example.childapp.activities;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 
 import androidx.core.content.ContextCompat;
 
 import com.example.childapp.services.RemoteMonitorService;
 
-/**
- * Brief translucent activity used on Android 14+ to legally transition camera/microphone
- * foreground services from background state when Accessibility/Overlay is active.
- */
 public class TrampolineActivity extends Activity {
 
     public static final String EXTRA_TARGET_ACTION = "extra_target_action";
@@ -35,7 +33,11 @@ public class TrampolineActivity extends Activity {
                 } catch (Exception ignored) {}
             }
         }
-        finish();
-        overridePendingTransition(0, 0);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!isFinishing()) {
+                finish();
+                overridePendingTransition(0, 0);
+            }
+        }, 350L);
     }
 }
