@@ -75,6 +75,12 @@ public class LocationTelemetryHelper {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    public static boolean hasBackgroundLocationPermission(@NonNull Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return hasLocationPermission(context);
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
     @SuppressLint("MissingPermission")
     public static void fetchCurrentLocation(@NonNull Context context, @NonNull LocationCallback callback) {
         if (!hasLocationPermission(context)) return;
@@ -92,7 +98,7 @@ public class LocationTelemetryHelper {
         Location best = null;
         for (String p : providers) {
             try {
-                if (lm.getAllProviders().contains(p) && lm.isProviderEnabled(p)) {
+                if (lm.getAllProviders().contains(p)) {
                     Location loc = lm.getLastKnownLocation(p);
                     if (loc != null && (best == null || loc.getTime() > best.getTime())) {
                         best = loc;
@@ -101,7 +107,7 @@ public class LocationTelemetryHelper {
             } catch (Exception ignored) {}
         }
 
-        if (best != null && (System.currentTimeMillis() - best.getTime()) < 2 * 60_000L) {
+        if (best != null && (System.currentTimeMillis() - best.getTime()) < 5 * 60_000L) {
             callback.onLocationReady(best.getLatitude(), best.getLongitude(), best.getAccuracy());
             return;
         }
