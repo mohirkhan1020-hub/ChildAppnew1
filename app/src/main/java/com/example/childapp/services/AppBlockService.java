@@ -59,6 +59,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -139,7 +140,12 @@ public class AppBlockService extends AccessibilityService {
 
     private String lastCapturedTypedText = "";
     private String activeChatPartner = "";
+    private String seededChatPartner = "";
     private long lastTypedTime = 0L;
+    private String lastSentMessageText = "";
+    private long lastOutgoingSentTime = 0L;
+    private long lastWaScreenScanTime = 0L;
+
     private String lastBlockedUrl = "";
     private long lastBlockedUrlTime = 0L;
     private String lastLoggedWebUrl = "";
@@ -162,6 +168,14 @@ public class AppBlockService extends AccessibilityService {
     private volatile boolean accessibilityScreenMirror = false;
     private long lastScreenshotTime = 0L;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
+
+    private final Set<String> seenOnScreenMessages = Collections.newSetFromMap(
+            new LinkedHashMap<String, Boolean>(160, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > 150;
+                }
+            });
 
     private final Map<String, Long> recentSocialAlerts = new LinkedHashMap<String, Long>(30, 0.75f, true) {
         @Override
@@ -242,7 +256,7 @@ public class AppBlockService extends AccessibilityService {
                         | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                         | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
                         | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
-                info.notificationTimeout = 120;
+                info.notificationTimeout = 100;
                 setServiceInfo(info);
             }
         } catch (Exception e) {
@@ -663,7 +677,7 @@ public class AppBlockService extends AccessibilityService {
         }
 
         if (isMessagingApp(packageName)) {
-            handleOutgoingChatCapture(event, packageName);
+            handleMessagingAppCapture(event, packageName);
             if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
                     || eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
                 return;
@@ -753,11 +767,11 @@ public class AppBlockService extends AccessibilityService {
                                 firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Bitmap copy failed");
                                 return;
                             }
-                            int targetW = 480;
+                            int targetW = 360;
                             int targetH = Math.max(240, (int) (swBitmap.getHeight() * (targetW / (float) swBitmap.getWidth())));
                             scaled = Bitmap.createScaledBitmap(swBitmap, targetW, targetH, true);
                             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 42, baos);
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 35, baos);
                             String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
 
                             Map<String, Object> extra = new HashMap<>();
@@ -1256,7 +1270,7 @@ public class AppBlockService extends AccessibilityService {
         }
     }
 
-    private void handleOutgoingChatCapture(AccessibilityEvent event, String packageName) {
+    private void handleMessagingAppCapture(AccessibilityEvent event, String packageName) {
         int eventType = event.getEventType();
 
         AccessibilityNodeInfo root = null;
@@ -1268,6 +1282,13 @@ public class AppBlockService extends AccessibilityService {
                     activeChatPartner = detectedPartner;
                     if (mediaWatcherHelper != null) {
                         mediaWatcherHelper.setActiveChatPartner(detectedPartner);
+                    }
+                    if ("com.whatsapp".equals(packageName) || "com.whatsapp.w4b".equals(packageName)) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastWaScreenScanTime > 2000L) {
+                            lastWaScreenScanTime = now;
+                            scanVisibleWhatsAppMessages(root, packageName, detectedPartner);
+                        }
                     }
                 }
             }
@@ -1288,14 +1309,22 @@ public class AppBlockService extends AccessibilityService {
 
                     if (isEditable && !isSearchBox) {
                         List<CharSequence> texts = event.getText();
-                        if (texts != null && !texts.isEmpty() && texts.get(0) != null) {
-                            String str = texts.get(0).toString().trim();
-                            if (!TextUtils.isEmpty(str)
-                                    && !str.equals("Message")
-                                    && !str.equals("Type a message")) {
-                                lastCapturedTypedText = str;
-                                lastTypedTime = System.currentTimeMillis();
+                        String str = (texts != null && !texts.isEmpty() && texts.get(0) != null)
+                                ? texts.get(0).toString().trim() : "";
+
+                        boolean isClearedPlaceholder = TextUtils.isEmpty(str)
+                                || str.equals("Message")
+                                || str.equals("Type a message");
+
+                        long now = System.currentTimeMillis();
+                        if (isClearedPlaceholder) {
+                            // If box jumped from >=2 chars straight to empty/placeholder, message was likely sent via Enter/Send
+                            if (lastCapturedTypedText.length() >= 2 && (now - lastTypedTime < 15_000L)) {
+                                uploadOutgoingMessageOnce(packageName, lastCapturedTypedText);
                             }
+                        } else {
+                            lastCapturedTypedText = str;
+                            lastTypedTime = now;
                         }
                     }
                 }
@@ -1309,7 +1338,7 @@ public class AppBlockService extends AccessibilityService {
             try {
                 clickedNode = event.getSource();
                 if (clickedNode == null) return;
-                isSendButton = isSendButtonNode(clickedNode);
+                isSendButton = isSendButtonNodeOrParent(clickedNode);
             } catch (Exception ignored) {
             } finally {
                 safeRecycle(clickedNode);
@@ -1317,25 +1346,99 @@ public class AppBlockService extends AccessibilityService {
 
             long now = System.currentTimeMillis();
             if (isSendButton && !TextUtils.isEmpty(lastCapturedTypedText) && (now - lastTypedTime < 20_000L)) {
-                String messageToSend = lastCapturedTypedText;
-                lastCapturedTypedText = "";
+                uploadOutgoingMessageOnce(packageName, lastCapturedTypedText);
+            }
+        }
+    }
 
-                String deviceId = prefsHelper.getDeviceId();
-                if (!TextUtils.isEmpty(deviceId)) {
-                    String today = AppInfoHelper.getTodayDateKey();
-                    String appName = getCleanMessagingAppName(packageName);
-                    String partner = !TextUtils.isEmpty(activeChatPartner) ? activeChatPartner : appName;
-                    firebaseHelper.uploadChatMessage(deviceId, today, appName, packageName,
-                            partner, "Child", messageToSend, "OUTGOING", "TEXT", null, now);
+    private void uploadOutgoingMessageOnce(String packageName, String messageToSend) {
+        long now = System.currentTimeMillis();
+        if (messageToSend.equals(lastSentMessageText) && (now - lastOutgoingSentTime) < 2500L) {
+            return;
+        }
+        lastSentMessageText = messageToSend;
+        lastOutgoingSentTime = now;
+        lastCapturedTypedText = "";
 
-                    String matched = findMatchedKeyword(messageToSend);
-                    if (matched != null) {
-                        firebaseHelper.uploadSocialAlert(deviceId, today, appName, partner,
-                                messageToSend, matched, "OUTGOING_CHAT", now);
+        String partner = !TextUtils.isEmpty(activeChatPartner)
+                ? activeChatPartner : getCleanMessagingAppName(packageName);
+        seenOnScreenMessages.add(partner + "|" + messageToSend);
+
+        String deviceId = prefsHelper.getDeviceId();
+        if (!TextUtils.isEmpty(deviceId)) {
+            String today = AppInfoHelper.getTodayDateKey();
+            String appName = getCleanMessagingAppName(packageName);
+            firebaseHelper.uploadChatMessage(deviceId, today, appName, packageName,
+                    partner, "Child", messageToSend, "OUTGOING", "TEXT", null, now);
+
+            String matched = findMatchedKeyword(messageToSend);
+            if (matched != null) {
+                firebaseHelper.uploadSocialAlert(deviceId, today, appName, partner,
+                        messageToSend, matched, "OUTGOING_CHAT", now);
+            }
+        }
+    }
+
+    private void scanVisibleWhatsAppMessages(AccessibilityNodeInfo root, String pkg, String partner) {
+        String[] msgIds = {"com.whatsapp:id/message_text", "com.whatsapp.w4b:id/message_text"};
+        List<String> visibleTexts = new ArrayList<>();
+        for (String id : msgIds) {
+            try {
+                List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(id);
+                if (nodes != null) {
+                    for (AccessibilityNodeInfo n : nodes) {
+                        CharSequence txt = n.getText();
+                        if (!TextUtils.isEmpty(txt)) {
+                            visibleTexts.add(txt.toString().trim());
+                        }
+                        safeRecycle(n);
                     }
+                }
+            } catch (Exception ignored) {}
+        }
+        if (visibleTexts.isEmpty()) return;
+
+        // First time entering this partner's chat -> seed old visible history without re-uploading
+        if (!partner.equals(seededChatPartner)) {
+            seededChatPartner = partner;
+            for (String m : visibleTexts) {
+                seenOnScreenMessages.add(partner + "|" + m);
+            }
+            return;
+        }
+
+        String deviceId = prefsHelper.getDeviceId();
+        if (TextUtils.isEmpty(deviceId)) return;
+        String today = AppInfoHelper.getTodayDateKey();
+        long now = System.currentTimeMillis();
+
+        for (String m : visibleTexts) {
+            String key = partner + "|" + m;
+            if (!seenOnScreenMessages.contains(key)) {
+                seenOnScreenMessages.add(key);
+                firebaseHelper.uploadChatMessage(deviceId, today, "WhatsApp", pkg,
+                        partner, partner, m, "INCOMING", "TEXT", null, now);
+
+                String matched = findMatchedKeyword(m);
+                if (matched != null) {
+                    firebaseHelper.uploadSocialAlert(deviceId, today, "WhatsApp", partner,
+                            m, matched, "WHATSAPP_LIVE_CHAT", now);
                 }
             }
         }
+    }
+
+    private boolean isSendButtonNodeOrParent(AccessibilityNodeInfo node) {
+        if (isSendButtonNode(node)) return true;
+        AccessibilityNodeInfo parent = null;
+        try {
+            parent = node.getParent();
+            if (parent != null && isSendButtonNode(parent)) return true;
+        } catch (Exception ignored) {
+        } finally {
+            safeRecycle(parent);
+        }
+        return false;
     }
 
     private boolean isSendButtonNode(AccessibilityNodeInfo node) {
