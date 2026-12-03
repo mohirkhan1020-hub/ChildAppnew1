@@ -38,6 +38,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -105,7 +106,11 @@ public class RemoteMonitorService extends Service {
     private long lastScreenFrameMs = 0L;
 
     public static void dispatchCommand(@NonNull Context ctx, @NonNull String action, @Nullable String facing) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        boolean hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || Settings.canDrawOverlays(ctx.getApplicationContext());
+
+        // If Display Over Other Apps is NOT granted, try TrampolineActivity on Android 11+
+        if (!hasOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                 && (ACTION_START_CAMERA.equals(action) || ACTION_START_AUDIO.equals(action))) {
             try {
                 Context launcherCtx = AppBlockService.getInstance() != null
@@ -151,22 +156,27 @@ public class RemoteMonitorService extends Service {
         String action = intent.getAction();
         String deviceId = prefsHelper.getDeviceId();
 
-        // Synchronously set active flags & call startForeground BEFORE any async work (Android 14+ requirement)
         if (ACTION_START_CAMERA.equals(action)) cameraActive = true;
         else if (ACTION_START_AUDIO.equals(action)) audioActive = true;
         else if (ACTION_START_PROJECTION.equals(action)) projectionActive = true;
 
         String fgError = promoteForeground();
-        if (fgError != null && !TextUtils.isEmpty(deviceId)) {
-            String ch = ACTION_START_CAMERA.equals(action) ? "camera"
-                    : (ACTION_START_AUDIO.equals(action) ? "audio" : "screen");
-            firebaseHelper.ensureSignedIn(ok -> {
-                if (ok) firebaseHelper.updateStreamStatus(deviceId, ch, "ERROR", "FGS Error: " + fgError);
-            });
-        }
-
         if (TextUtils.isEmpty(deviceId)) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (fgError != null && (ACTION_START_CAMERA.equals(action) || ACTION_START_AUDIO.equals(action))) {
+            String ch = ACTION_START_CAMERA.equals(action) ? "camera" : "audio";
+            cameraActive = false;
+            audioActive = false;
+            firebaseHelper.ensureSignedIn(ok -> {
+                if (ok) {
+                    firebaseHelper.updateStreamStatus(deviceId, ch, "ERROR",
+                            "Enable 'Display over other apps' on child phone (" + fgError + ")");
+                }
+                checkStopIfIdle();
+            });
             return START_NOT_STICKY;
         }
 
@@ -208,37 +218,44 @@ public class RemoteMonitorService extends Service {
 
     @Nullable
     private String promoteForeground() {
-        try {
-            Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                    .setContentTitle(getString(R.string.app_name))
-                    .setContentText(getString(R.string.foreground_service_text))
-                    .setSmallIcon(R.drawable.ic_shield_lock)
-                    .setOngoing(true)
-                    .setPriority(NotificationCompat.PRIORITY_MIN)
-                    .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-                    .build();
+        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle(getString(R.string.app_name))
+                .setContentText(getString(R.string.foreground_service_text))
+                .setSmallIcon(R.drawable.ic_shield_lock)
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .build();
 
-            int type = 0;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    if (cameraActive && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                            == PackageManager.PERMISSION_GRANTED) {
-                        type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-                    }
-                    if (audioActive && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                            == PackageManager.PERMISSION_GRANTED) {
-                        type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-                    }
+        int type = 0;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (cameraActive && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
                 }
-                if (projectionActive) {
-                    type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+                if (audioActive && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
                 }
             }
+            if (projectionActive) {
+                type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+            }
+        }
+
+        try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type);
             return null;
         } catch (Exception e) {
-            Log.e(TAG, "promoteForeground error: " + e.getMessage());
+            Log.w(TAG, "promoteForeground restricted, falling back to DATA_SYNC: " + e.getMessage());
+            // Mandatory fallback to DATA_SYNC so Android never throws ForegroundServiceDidNotStartInTimeException
+            try {
+                int fallback = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0;
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fallback);
+            } catch (Exception ignored) {}
             return e.getMessage();
         }
     }
