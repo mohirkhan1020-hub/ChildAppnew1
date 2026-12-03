@@ -360,13 +360,21 @@ public class AppBlockService extends AccessibilityService {
 
                 DataSnapshot mirrorSnap = snapshot.child("screenMirror");
                 boolean mirrorActive = false;
+                String mirrorMode = "AUTO";
                 if (mirrorSnap.getValue() instanceof Boolean) {
                     mirrorActive = Boolean.TRUE.equals(mirrorSnap.getValue(Boolean.class));
                 } else if (mirrorSnap.exists()) {
                     mirrorActive = Boolean.TRUE.equals(mirrorSnap.child("active").getValue(Boolean.class));
+                    String m = mirrorSnap.child("mode").getValue(String.class);
+                    if (!TextUtils.isEmpty(m)) mirrorMode = m;
                 }
-                accessibilityScreenMirror = mirrorActive;
-                if (!mirrorActive && !mediaProjectionStreaming) {
+
+                boolean shouldUseAccessibility = mirrorActive && !"PROJECTION".equalsIgnoreCase(mirrorMode);
+                accessibilityScreenMirror = shouldUseAccessibility;
+
+                if (shouldUseAccessibility && !mediaProjectionStreaming) {
+                    captureAccessibilityScreenFrame();
+                } else if (!mirrorActive && !mediaProjectionStreaming) {
                     firebaseHelper.updateStreamStatus(deviceId, "screen", "STOPPED", "Idle");
                 }
             }
@@ -711,13 +719,18 @@ public class AppBlockService extends AccessibilityService {
     }
 
     private void captureAccessibilityScreenFrame() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        final String deviceId = prefsHelper.getDeviceId();
+        if (TextUtils.isEmpty(deviceId)) return;
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
+                    "Silent mirror needs Android 11+. Switch to HD Cast mode.");
+            return;
+        }
+
         long now = System.currentTimeMillis();
         if (now - lastScreenshotTime < 1200L) return;
         lastScreenshotTime = now;
-
-        final String deviceId = prefsHelper.getDeviceId();
-        if (TextUtils.isEmpty(deviceId)) return;
 
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
@@ -731,25 +744,30 @@ public class AppBlockService extends AccessibilityService {
                         Bitmap scaled = null;
                         try {
                             hwBitmap = Bitmap.wrapHardwareBuffer(buffer, colorSpace);
-                            if (hwBitmap != null) {
-                                swBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false);
-                                if (swBitmap != null) {
-                                    int targetW = 480;
-                                    int targetH = Math.max(240, (int) (swBitmap.getHeight() * (targetW / (float) swBitmap.getWidth())));
-                                    scaled = Bitmap.createScaledBitmap(swBitmap, targetW, targetH, true);
-                                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                                    scaled.compress(Bitmap.CompressFormat.JPEG, 42, baos);
-                                    String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-
-                                    Map<String, Object> extra = new HashMap<>();
-                                    extra.put("mode", "ACCESSIBILITY");
-                                    extra.put("foreground", currentForegroundPkg);
-                                    firebaseHelper.pushLiveFrame(deviceId, "screen", b64, extra);
-                                    firebaseHelper.updateStreamStatus(deviceId, "screen", "STREAMING", "Accessibility Mirror");
-                                }
+                            if (hwBitmap == null) {
+                                firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Empty screen buffer");
+                                return;
                             }
+                            swBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false);
+                            if (swBitmap == null) {
+                                firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Bitmap copy failed");
+                                return;
+                            }
+                            int targetW = 480;
+                            int targetH = Math.max(240, (int) (swBitmap.getHeight() * (targetW / (float) swBitmap.getWidth())));
+                            scaled = Bitmap.createScaledBitmap(swBitmap, targetW, targetH, true);
+                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 42, baos);
+                            String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+
+                            Map<String, Object> extra = new HashMap<>();
+                            extra.put("mode", "ACCESSIBILITY");
+                            extra.put("foreground", currentForegroundPkg);
+                            firebaseHelper.pushLiveFrame(deviceId, "screen", b64, extra);
+                            firebaseHelper.updateStreamStatus(deviceId, "screen", "STREAMING", "Accessibility Mirror");
                         } catch (Exception e) {
                             Log.w(TAG, "Screenshot encode error: " + e.getMessage());
+                            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Encode: " + e.getMessage());
                         } finally {
                             if (scaled != null && scaled != swBitmap) scaled.recycle();
                             if (swBitmap != null) swBitmap.recycle();
@@ -762,10 +780,12 @@ public class AppBlockService extends AccessibilityService {
                 @Override
                 public void onFailure(int errorCode) {
                     Log.w(TAG, "takeScreenshot failed code=" + errorCode);
+                    firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", "Screenshot error code " + errorCode);
                 }
             });
         } catch (Exception e) {
             Log.w(TAG, "takeScreenshot exception: " + e.getMessage());
+            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR", e.getMessage());
         }
     }
 
