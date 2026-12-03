@@ -24,17 +24,17 @@ public class ThreatMonitorService extends NotificationListenerService {
 
     private static final List<String> DEFAULT_THREAT_KEYWORDS = Arrays.asList(
             "kill", "suicide", "want to die", "self harm", "cut myself",
-            "drugs", "weed", "cocaine", "porn", "xxx", "nude", "send nudes",
-            "sex", "মরে যাব", "আত্মহত্যা", "বাঁচতে চাই না", "নেশা", "মাদক"
+            "send nudes", "nude", "porn", "xxx", "sex video", "drug", "weed",
+            "cocaine", "meth", "মরে যাব", "আত্মহত্যা", "বাঁচতে চাই না", "নেশা", "মাদক"
     );
 
     private PrefsHelper prefsHelper;
     private FirebaseHelper firebaseHelper;
 
-    private final Map<String, Long> recentMessagesCache = new LinkedHashMap<String, Long>(60, 0.75f, true) {
+    private final Map<String, Long> recentMessagesCache = new LinkedHashMap<String, Long>(80, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
-            return size() > 55;
+            return size() > 75;
         }
     };
 
@@ -59,19 +59,16 @@ public class ThreatMonitorService extends NotificationListenerService {
         if (firebaseHelper == null) firebaseHelper = new FirebaseHelper(this);
         if (!prefsHelper.isDeviceLinked()) return;
 
-        Notification notification = sbn.getNotification();
-        if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
-            return;
-        }
-
         String packageName = sbn.getPackageName();
         if (TextUtils.isEmpty(packageName) || isIgnoredSystemPackage(packageName)) {
             return;
         }
 
+        Notification notification = sbn.getNotification();
         Bundle extras = notification.extras;
         if (extras == null) return;
 
+        boolean isGroupSummary = (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
         CharSequence titleChars = extras.getCharSequence(Notification.EXTRA_TITLE);
         String rawTitle = (titleChars != null) ? titleChars.toString().trim() : "";
 
@@ -83,11 +80,11 @@ public class ThreatMonitorService extends NotificationListenerService {
 
         String deviceId = prefsHelper.getDeviceId();
         String today = AppInfoHelper.getTodayDateKey();
-        long timestamp = sbn.getPostTime();
+        long timestamp = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
 
-        // 1. All-App Notification Monitoring (non-ongoing notifications)
+        // 1. All-App Notification Monitoring
         boolean isOngoing = (notification.flags & Notification.FLAG_ONGOING_EVENT) != 0;
-        if (!isOngoing && prefsHelper.isMonitorAllNotificationsEnabled()
+        if (!isGroupSummary && !isOngoing && prefsHelper.isMonitorAllNotificationsEnabled()
                 && (!TextUtils.isEmpty(rawTitle) || !TextUtils.isEmpty(fallbackMessage))) {
             String appLabel = AppInfoHelper.getAppName(this, packageName);
             String notifKey = packageName + "|" + rawTitle + "|" + fallbackMessage;
@@ -103,14 +100,16 @@ public class ThreatMonitorService extends NotificationListenerService {
             }
         }
 
-        // 2. Detailed Messaging & Social Threat Monitoring
+        // 2. Non-messaging apps -> Social threat check only
         if (!isTargetMessagingApp(packageName)) {
-            checkAndReportThreat(deviceId, today, AppInfoHelper.getAppName(this, packageName),
-                    rawTitle, fallbackMessage, "NOTIFICATION", timestamp);
+            if (!isGroupSummary) {
+                checkAndReportThreat(deviceId, today, AppInfoHelper.getAppName(this, packageName),
+                        rawTitle, fallbackMessage, "NOTIFICATION", timestamp);
+            }
             return;
         }
 
-        // Try MessagingStyle EXTRA_MESSAGES first (fixes "2 new messages" missing texts)
+        // 3. MessagingStyle EXTRA_MESSAGES (Individual / Group chat messages)
         Parcelable[] msgBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
         if (msgBundles != null && msgBundles.length > 0) {
             CharSequence convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE);
@@ -123,19 +122,40 @@ public class ThreatMonitorService extends NotificationListenerService {
                 if (TextUtils.isEmpty(mText)) continue;
 
                 String senderName = extractSenderName(mb, rawTitle);
-                String partner = !TextUtils.isEmpty(defaultPartner) ? defaultPartner : senderName;
+                String partner = !TextUtils.isEmpty(defaultPartner) && !isAppGenericTitle(defaultPartner)
+                        ? defaultPartner : senderName;
                 long msgTime = mb.getLong("time", timestamp);
+                if (msgTime <= 0) msgTime = timestamp;
                 processChatMessage(deviceId, today, packageName, partner, senderName, mText.toString().trim(), msgTime);
             }
             return;
         }
 
-        if (TextUtils.isEmpty(rawTitle) || TextUtils.isEmpty(fallbackMessage)) {
+        // 4. InboxStyle EXTRA_TEXT_LINES fallback (very common on Xiaomi/WhatsApp summary)
+        CharSequence[] textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (textLines != null && textLines.length > 0) {
+            for (CharSequence line : textLines) {
+                if (TextUtils.isEmpty(line)) continue;
+                String sLine = line.toString().trim();
+                if (sLine.contains(": ")) {
+                    String[] parts = sLine.split(": ", 2);
+                    String pSender = parts[0].trim();
+                    String pMsg = parts[1].trim();
+                    if (!isAppGenericTitle(pSender)) {
+                        processChatMessage(deviceId, today, packageName, pSender, pSender, pMsg, timestamp);
+                    }
+                } else if (!isAppGenericTitle(rawTitle)) {
+                    processChatMessage(deviceId, today, packageName, rawTitle, rawTitle, sLine, timestamp);
+                }
+            }
             return;
         }
 
-        String lowerMsg = fallbackMessage.toLowerCase(Locale.ROOT);
-        if (isWhatsAppNoise(lowerMsg, rawTitle)) {
+        if (isGroupSummary || TextUtils.isEmpty(rawTitle) || TextUtils.isEmpty(fallbackMessage)) {
+            return;
+        }
+
+        if (isAppGenericTitle(rawTitle)) {
             return;
         }
 
@@ -169,12 +189,12 @@ public class ThreatMonitorService extends NotificationListenerService {
     private void processChatMessage(String deviceId, String today, String packageName,
                                     String chatPartner, String sender, String fullMessage, long timestamp) {
         String lowerMsg = fullMessage.toLowerCase(Locale.ROOT);
-        if (isWhatsAppNoise(lowerMsg, sender)) return;
+        if (isWhatsAppNoise(lowerMsg)) return;
 
         String appName = getCleanAppName(packageName);
         String cacheKey = appName + "|" + chatPartner + "|" + sender + "|" + fullMessage;
         Long prevTime = recentMessagesCache.get(cacheKey);
-        if (prevTime != null && (timestamp - prevTime) < 60_000L) {
+        if (prevTime != null && Math.abs(timestamp - prevTime) < 45_000L) {
             return;
         }
         recentMessagesCache.put(cacheKey, timestamp);
@@ -244,16 +264,24 @@ public class ThreatMonitorService extends NotificationListenerService {
         return false;
     }
 
-    private boolean isWhatsAppNoise(String lowerMsg, String rawTitle) {
+    private boolean isAppGenericTitle(String title) {
+        return title.equalsIgnoreCase("WhatsApp")
+                || title.equalsIgnoreCase("WhatsApp Business")
+                || title.equalsIgnoreCase("Messenger")
+                || title.equalsIgnoreCase("Telegram")
+                || title.equalsIgnoreCase("Instagram");
+    }
+
+    private boolean isWhatsAppNoise(String lowerMsg) {
         return lowerMsg.contains("checking for new messages")
-                || lowerMsg.contains("new messages")
-                || lowerMsg.contains("whatsapp web")
+                || lowerMsg.matches("^\\d+\\s+new messages.*")
+                || lowerMsg.matches("^\\d+\\s+messages from \\d+ chats.*")
+                || lowerMsg.contains("whatsapp web is currently active")
                 || lowerMsg.contains("backup in progress")
-                || lowerMsg.contains("messages from ")
                 || lowerMsg.contains("missed voice call")
+                || lowerMsg.contains("missed video call")
                 || lowerMsg.contains("incoming voice call")
-                || rawTitle.equalsIgnoreCase("WhatsApp")
-                || rawTitle.equalsIgnoreCase("Messenger");
+                || lowerMsg.contains("ongoing voice call");
     }
 
     private boolean isIgnoredSystemPackage(String pkg) {
