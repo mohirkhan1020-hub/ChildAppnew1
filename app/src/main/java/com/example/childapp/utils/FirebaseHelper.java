@@ -552,7 +552,7 @@ public class FirebaseHelper {
         payload.put("data", base64Data);
         payload.put("seq", System.currentTimeMillis());
         if (extra != null) payload.putAll(extra);
-        rootRef.child("liveStream").child(deviceId).child(channel).setValue(payload);
+        rootRef.child("devices").child(deviceId).child("liveStream").child(channel).setValue(payload);
     }
 
     public void updateStreamStatus(@NonNull String deviceId, @NonNull String channel,
@@ -562,12 +562,12 @@ public class FirebaseHelper {
         map.put("status", status);
         if (info != null) map.put("info", info);
         map.put("time", ServerValue.TIMESTAMP);
-        rootRef.child("liveStream").child(deviceId).child(channel + "_status").setValue(map);
+        rootRef.child("devices").child(deviceId).child("liveStream").child(channel + "_status").setValue(map);
     }
 
     public void clearLiveStream(@NonNull String deviceId, @NonNull String channel) {
         if (TextUtils.isEmpty(deviceId)) return;
-        rootRef.child("liveStream").child(deviceId).child(channel).removeValue();
+        rootRef.child("devices").child(deviceId).child("liveStream").child(channel).removeValue();
         updateStreamStatus(deviceId, channel, "STOPPED", "Stream stopped");
     }
 
