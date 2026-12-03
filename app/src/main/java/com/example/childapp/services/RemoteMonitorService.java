@@ -74,7 +74,7 @@ public class RemoteMonitorService extends Service {
     public static final String ACTION_START_PROJECTION = "com.example.childapp.ACTION_START_PROJECTION";
     public static final String ACTION_STOP_PROJECTION = "com.example.childapp.ACTION_STOP_PROJECTION";
 
-    public static final String EXTRA_CAMERA_FACING = "extra_camera_facing"; // "FRONT" or "BACK"
+    public static final String EXTRA_CAMERA_FACING = "extra_camera_facing";
     public static final String EXTRA_RESULT_CODE = "extra_result_code";
     public static final String EXTRA_RESULT_DATA = "extra_result_data";
 
@@ -82,7 +82,6 @@ public class RemoteMonitorService extends Service {
     private FirebaseHelper firebaseHelper;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    // Camera2 fields
     private volatile boolean cameraActive = false;
     private String cameraFacing = "BACK";
     private int cameraSensorOrientation = 90;
@@ -93,12 +92,10 @@ public class RemoteMonitorService extends Service {
     private ImageReader cameraImageReader;
     private long lastCameraFrameMs = 0L;
 
-    // One-Way Audio fields
     private volatile boolean audioActive = false;
     private Thread audioThread;
     private AudioRecord audioRecord;
 
-    // Screen Mirroring (MediaProjection) fields
     private volatile boolean projectionActive = false;
     private MediaProjection mediaProjection;
     private VirtualDisplay virtualDisplay;
@@ -108,19 +105,21 @@ public class RemoteMonitorService extends Service {
     private long lastScreenFrameMs = 0L;
 
     public static void dispatchCommand(@NonNull Context ctx, @NonNull String action, @Nullable String facing) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-                    && (ACTION_START_CAMERA.equals(action) || ACTION_START_AUDIO.equals(action))) {
-                // On Android 14+, launch brief trampoline activity so camera/mic FGS is allowed from background
-                Intent tramp = new Intent(ctx.getApplicationContext(), TrampolineActivity.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                && (ACTION_START_CAMERA.equals(action) || ACTION_START_AUDIO.equals(action))) {
+            try {
+                Context launcherCtx = AppBlockService.getInstance() != null
+                        ? AppBlockService.getInstance()
+                        : ctx.getApplicationContext();
+                Intent tramp = new Intent(launcherCtx, TrampolineActivity.class);
                 tramp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 tramp.putExtra(TrampolineActivity.EXTRA_TARGET_ACTION, action);
                 if (facing != null) tramp.putExtra(EXTRA_CAMERA_FACING, facing);
-                ctx.getApplicationContext().startActivity(tramp);
+                launcherCtx.startActivity(tramp);
                 return;
+            } catch (Exception e) {
+                Log.w(TAG, "Trampoline launch fallback: " + e.getMessage());
             }
-        } catch (Exception e) {
-            Log.w(TAG, "Trampoline launch fallback: " + e.getMessage());
         }
 
         Intent svc = new Intent(ctx.getApplicationContext(), RemoteMonitorService.class);
@@ -139,18 +138,33 @@ public class RemoteMonitorService extends Service {
         prefsHelper = new PrefsHelper(this);
         firebaseHelper = new FirebaseHelper(this);
         createNotificationChannel();
-        promoteForeground();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || intent.getAction() == null) {
+            promoteForeground();
             checkStopIfIdle();
             return START_NOT_STICKY;
         }
 
         String action = intent.getAction();
         String deviceId = prefsHelper.getDeviceId();
+
+        // Synchronously set active flags & call startForeground BEFORE any async work (Android 14+ requirement)
+        if (ACTION_START_CAMERA.equals(action)) cameraActive = true;
+        else if (ACTION_START_AUDIO.equals(action)) audioActive = true;
+        else if (ACTION_START_PROJECTION.equals(action)) projectionActive = true;
+
+        String fgError = promoteForeground();
+        if (fgError != null && !TextUtils.isEmpty(deviceId)) {
+            String ch = ACTION_START_CAMERA.equals(action) ? "camera"
+                    : (ACTION_START_AUDIO.equals(action) ? "audio" : "screen");
+            firebaseHelper.ensureSignedIn(ok -> {
+                if (ok) firebaseHelper.updateStreamStatus(deviceId, ch, "ERROR", "FGS Error: " + fgError);
+            });
+        }
+
         if (TextUtils.isEmpty(deviceId)) {
             stopSelf();
             return START_NOT_STICKY;
@@ -179,6 +193,7 @@ public class RemoteMonitorService extends Service {
                     if (rc == Activity.RESULT_OK && data != null) {
                         startProjectionStream(deviceId, rc, data);
                     } else {
+                        projectionActive = false;
                         checkStopIfIdle();
                     }
                     break;
@@ -191,7 +206,8 @@ public class RemoteMonitorService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void promoteForeground() {
+    @Nullable
+    private String promoteForeground() {
         try {
             Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                     .setContentTitle(getString(R.string.app_name))
@@ -220,8 +236,10 @@ public class RemoteMonitorService extends Service {
                 }
             }
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type);
+            return null;
         } catch (Exception e) {
             Log.e(TAG, "promoteForeground error: " + e.getMessage());
+            return e.getMessage();
         }
     }
 
@@ -231,14 +249,14 @@ public class RemoteMonitorService extends Service {
     private void startCameraStream(String deviceId) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
-            firebaseHelper.updateStreamStatus(deviceId, "camera", "ERROR", "Camera permission not granted");
+            firebaseHelper.updateStreamStatus(deviceId, "camera", "ERROR", "Camera permission not granted on child phone");
+            cameraActive = false;
             checkStopIfIdle();
             return;
         }
 
         stopCameraResources();
         cameraActive = true;
-        promoteForeground();
         firebaseHelper.updateStreamStatus(deviceId, "camera", "STARTING", "Opening " + cameraFacing + " camera");
 
         cameraThread = new HandlerThread("RemoteCamThread");
@@ -343,7 +361,7 @@ public class RemoteMonitorService extends Service {
                                         try {
                                             session.setRepeatingRequest(builder.build(), null, cameraHandler);
                                         } catch (CameraAccessException e) {
-                                            Log.e(TAG, "Repeating request failed: " + e.getMessage());
+                                            firebaseHelper.updateStreamStatus(deviceId, "camera", "ERROR", e.getMessage());
                                         }
                                     }
 
@@ -361,12 +379,13 @@ public class RemoteMonitorService extends Service {
 
                 @Override
                 public void onDisconnected(@NonNull CameraDevice camera) {
+                    firebaseHelper.updateStreamStatus(deviceId, "camera", "ERROR", "Camera disconnected");
                     stopCameraStream(deviceId);
                 }
 
                 @Override
                 public void onError(@NonNull CameraDevice camera, int error) {
-                    firebaseHelper.updateStreamStatus(deviceId, "camera", "ERROR", "Camera error " + error);
+                    firebaseHelper.updateStreamStatus(deviceId, "camera", "ERROR", "Camera error " + error + " (Grant Display over other apps)");
                     stopCameraStream(deviceId);
                 }
             }, cameraHandler);
@@ -450,20 +469,20 @@ public class RemoteMonitorService extends Service {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             firebaseHelper.updateStreamStatus(deviceId, "audio", "ERROR", "Microphone permission not granted");
+            audioActive = false;
             checkStopIfIdle();
             return;
         }
 
         stopAudioResources();
         audioActive = true;
-        promoteForeground();
         firebaseHelper.updateStreamStatus(deviceId, "audio", "STREAMING", "Live Microphone");
 
         audioThread = new Thread(() -> {
             int sampleRate = 8000;
             int minBuf = AudioRecord.getMinBufferSize(sampleRate,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            int chunkBytes = 8000; // 0.5 seconds of 8kHz 16-bit mono PCM
+            int chunkBytes = 8000;
             int bufSize = Math.max(minBuf, chunkBytes * 2);
 
             try {
@@ -531,7 +550,6 @@ public class RemoteMonitorService extends Service {
     private void startProjectionStream(String deviceId, int resultCode, Intent data) {
         stopProjectionResources();
         projectionActive = true;
-        promoteForeground();
 
         try {
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
