@@ -71,7 +71,9 @@ public class FirebaseCommandService extends Service {
 
     private boolean lastCamActive = false;
     private String lastCamFacing = "BACK";
+    private long lastCamCmdTime = 0L;
     private boolean lastAudioActive = false;
+    private long lastAudioCmdTime = 0L;
     private boolean lastScreenActive = false;
 
     private MediaPlayer sirenPlayer;
@@ -126,13 +128,13 @@ public class FirebaseCommandService extends Service {
             contactObserver = new ContactObserver(this, handler);
             getContentResolver().registerContentObserver(
                     ContactsContract.Contacts.CONTENT_URI, true, contactObserver);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
 
         try {
             smsObserver = new SmsObserver(this, handler);
             getContentResolver().registerContentObserver(
                     Uri.parse("content://sms"), true, smsObserver);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -261,6 +263,7 @@ public class FirebaseCommandService extends Service {
             public void onDataChange(@NonNull DataSnapshot snapshot) {
                 boolean active = false;
                 String facing = "BACK";
+                long cmdTime = 0L;
                 Object val = snapshot.getValue();
                 if (val instanceof Boolean) {
                     active = (Boolean) val;
@@ -268,11 +271,14 @@ public class FirebaseCommandService extends Service {
                     active = Boolean.TRUE.equals(snapshot.child("active").getValue(Boolean.class));
                     String f = snapshot.child("facing").getValue(String.class);
                     if (!TextUtils.isEmpty(f)) facing = f;
+                    Long t = snapshot.child("time").getValue(Long.class);
+                    if (t != null) cmdTime = t;
                 }
 
-                if (active && (!lastCamActive || !facing.equalsIgnoreCase(lastCamFacing))) {
+                if (active && (!lastCamActive || !facing.equalsIgnoreCase(lastCamFacing) || cmdTime > lastCamCmdTime)) {
                     lastCamActive = true;
                     lastCamFacing = facing;
+                    lastCamCmdTime = cmdTime;
                     RemoteMonitorService.dispatchCommand(FirebaseCommandService.this,
                             RemoteMonitorService.ACTION_START_CAMERA, facing);
                 } else if (!active && lastCamActive) {
@@ -290,15 +296,19 @@ public class FirebaseCommandService extends Service {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
                 boolean active = false;
+                long cmdTime = 0L;
                 Object val = snapshot.getValue();
                 if (val instanceof Boolean) {
                     active = (Boolean) val;
                 } else if (snapshot.exists()) {
                     active = Boolean.TRUE.equals(snapshot.child("active").getValue(Boolean.class));
+                    Long t = snapshot.child("time").getValue(Long.class);
+                    if (t != null) cmdTime = t;
                 }
 
-                if (active && !lastAudioActive) {
+                if (active && (!lastAudioActive || cmdTime > lastAudioCmdTime)) {
                     lastAudioActive = true;
+                    lastAudioCmdTime = cmdTime;
                     RemoteMonitorService.dispatchCommand(FirebaseCommandService.this,
                             RemoteMonitorService.ACTION_START_AUDIO, null);
                 } else if (!active && lastAudioActive) {
@@ -425,32 +435,43 @@ public class FirebaseCommandService extends Service {
     }
 
     private void startAsForeground() {
-        try {
-            Intent openIntent = new Intent(this, DashboardActivity.class);
-            PendingIntent pendingIntent = PendingIntent.getActivity(
-                    this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent openIntent = new Intent(this, DashboardActivity.class);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+                this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-            Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                    .setContentTitle(getString(R.string.app_name))
-                    .setContentText(getString(R.string.foreground_service_text))
-                    .setSmallIcon(R.drawable.ic_shield_lock)
-                    .setOngoing(true)
-                    .setPriority(NotificationCompat.PRIORITY_MIN)
-                    .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-                    .setContentIntent(pendingIntent)
-                    .build();
+        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle(getString(R.string.app_name))
+                .setContentText(getString(R.string.foreground_service_text))
+                .setSmallIcon(R.drawable.ic_shield_lock)
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setContentIntent(pendingIntent)
+                .build();
 
-            int serviceType = 0;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
-                if (LocationTelemetryHelper.hasLocationPermission(this)) {
-                    serviceType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
-                }
+        int serviceType = 0;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+            boolean allowLocationFgs = LocationTelemetryHelper.hasLocationPermission(this)
+                    && (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                    || LocationTelemetryHelper.hasBackgroundLocationPermission(this));
+            if (allowLocationFgs) {
+                serviceType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
             }
+        }
+
+        try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType);
         } catch (Exception e) {
-            Log.e(TAG, "startAsForeground failed: " + e.getMessage());
-            stopSelf();
+            Log.w(TAG, "startForeground with location failed, falling back to DATA_SYNC: " + e.getMessage());
+            try {
+                int fallbackType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0;
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fallbackType);
+            } catch (Exception fatal) {
+                Log.e(TAG, "startAsForeground fallback failed: " + fatal.getMessage());
+                stopSelf();
+            }
         }
     }
 
