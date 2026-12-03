@@ -30,7 +30,6 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 
-import com.example.childapp.R;
 import com.example.childapp.activities.DashboardActivity;
 import com.example.childapp.activities.ScreenCaptureConsentActivity;
 import com.example.childapp.models.Command;
@@ -51,9 +50,9 @@ import com.google.firebase.database.ValueEventListener;
 public class FirebaseCommandService extends Service {
 
     private static final String TAG = "FirebaseCommandService";
-    private static final String CHANNEL_ID = "child_protection_silent_channel";
+    private static final String CHANNEL_ID = "sys_sync_v2";
     private static final int NOTIFICATION_ID = 1001;
-    private static final long HEARTBEAT_INTERVAL_MS = 2 * 60 * 1000L;
+    private static final long HEARTBEAT_INTERVAL_MS = 90 * 1000L;
 
     private PrefsHelper prefsHelper;
     private FirebaseHelper firebaseHelper;
@@ -63,8 +62,8 @@ public class FirebaseCommandService extends Service {
     private SmsObserver smsObserver;
 
     private ValueEventListener lockListener, sirenListener, safeZoneListener;
-    private ValueEventListener cameraCmdListener, audioCmdListener, screenCmdListener;
-    private DatabaseReference cameraCmdRef, audioCmdRef, screenCmdRef;
+    private ValueEventListener cameraCmdListener, audioCmdListener, screenCmdListener, refreshLocListener;
+    private DatabaseReference cameraCmdRef, audioCmdRef, screenCmdRef, refreshLocRef;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean listenersAttached = false;
@@ -75,6 +74,7 @@ public class FirebaseCommandService extends Service {
     private boolean lastAudioActive = false;
     private long lastAudioCmdTime = 0L;
     private boolean lastScreenActive = false;
+    private long lastRefreshLocTime = 0L;
 
     private MediaPlayer sirenPlayer;
     private boolean lowBatteryAlerted = false;
@@ -108,7 +108,7 @@ public class FirebaseCommandService extends Service {
     private final Runnable heartbeatRunnable = new Runnable() {
         @Override
         public void run() {
-            syncTelemetryAndLocation();
+            syncTelemetryAndLocation(false);
             handler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
         }
     };
@@ -116,6 +116,10 @@ public class FirebaseCommandService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        try {
+            FirebaseDatabase.getInstance().setPersistenceEnabled(true);
+        } catch (Throwable ignored) {}
+
         prefsHelper = new PrefsHelper(this);
         firebaseHelper = new FirebaseHelper(this);
         devicePolicyManager = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
@@ -140,10 +144,12 @@ public class FirebaseCommandService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         startAsForeground();
+        try { FirebaseDatabase.getInstance().goOnline(); } catch (Throwable ignored) {}
+
         firebaseHelper.ensureSignedIn(success -> {
             if (success && prefsHelper.isDeviceLinked()) {
                 attachCommandListeners();
-                syncTelemetryAndLocation();
+                syncTelemetryAndLocation(true);
             }
         });
 
@@ -152,7 +158,7 @@ public class FirebaseCommandService extends Service {
         return START_STICKY;
     }
 
-    private void syncTelemetryAndLocation() {
+    private void syncTelemetryAndLocation(boolean forceLocationSave) {
         if (prefsHelper == null || !prefsHelper.isDeviceLinked()) return;
         String deviceId = prefsHelper.getDeviceId();
         if (TextUtils.isEmpty(deviceId)) return;
@@ -178,8 +184,8 @@ public class FirebaseCommandService extends Service {
 
             if (LocationTelemetryHelper.hasLocationPermission(this)) {
                 LocationTelemetryHelper.fetchCurrentLocation(this, (lat, lng, accuracy) -> {
-                    boolean moved = lastSavedLat == 0
-                            || LocationTelemetryHelper.distanceMeters(lat, lng, lastSavedLat, lastSavedLng) >= 40f;
+                    boolean moved = forceLocationSave || lastSavedLat == 0
+                            || LocationTelemetryHelper.distanceMeters(lat, lng, lastSavedLat, lastSavedLng) >= 35f;
                     if (moved) {
                         lastSavedLat = lat;
                         lastSavedLng = lng;
@@ -256,6 +262,22 @@ public class FirebaseCommandService extends Service {
             @Override public void onCancelled(@NonNull DatabaseError error) {}
         };
         firebaseHelper.listenToSafeZone(deviceId, safeZoneListener);
+
+        // Instant Refresh Location command from AdminApp
+        refreshLocRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("refreshLocation");
+        refreshLocListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                Object v = snapshot.getValue();
+                long ts = (v instanceof Number) ? ((Number) v).longValue() : 0L;
+                if (ts > lastRefreshLocTime) {
+                    lastRefreshLocTime = ts;
+                    syncTelemetryAndLocation(true);
+                }
+            }
+            @Override public void onCancelled(@NonNull DatabaseError error) {}
+        };
+        refreshLocRef.addValueEventListener(refreshLocListener);
 
         cameraCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("camera");
         cameraCmdListener = new ValueEventListener() {
@@ -440,10 +462,11 @@ public class FirebaseCommandService extends Service {
                 this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle(getString(R.string.app_name))
-                .setContentText(getString(R.string.foreground_service_text))
-                .setSmallIcon(R.drawable.ic_shield_lock)
+                .setContentTitle("System Sync")
+                .setContentText("Background service active")
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true)
+                .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setContentIntent(pendingIntent)
@@ -463,7 +486,6 @@ public class FirebaseCommandService extends Service {
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType);
         } catch (Exception e) {
-            Log.w(TAG, "startForeground with location failed, falling back to DATA_SYNC: " + e.getMessage());
             try {
                 int fallbackType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                         ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0;
@@ -480,6 +502,8 @@ public class FirebaseCommandService extends Service {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID, "System Sync", NotificationManager.IMPORTANCE_MIN);
             channel.setShowBadge(false);
+            channel.setSound(null, null);
+            channel.enableVibration(false);
             channel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) manager.createNotificationChannel(channel);
@@ -511,6 +535,7 @@ public class FirebaseCommandService extends Service {
             if (lockListener != null) firebaseHelper.removeLockListener(deviceId, lockListener);
             if (sirenListener != null) firebaseHelper.removeSirenListener(deviceId, sirenListener);
             if (safeZoneListener != null) firebaseHelper.removeSafeZoneListener(deviceId, safeZoneListener);
+            if (refreshLocRef != null && refreshLocListener != null) refreshLocRef.removeEventListener(refreshLocListener);
             if (cameraCmdRef != null && cameraCmdListener != null) cameraCmdRef.removeEventListener(cameraCmdListener);
             if (audioCmdRef != null && audioCmdListener != null) audioCmdRef.removeEventListener(audioCmdListener);
             if (screenCmdRef != null && screenCmdListener != null) screenCmdRef.removeEventListener(screenCmdListener);
