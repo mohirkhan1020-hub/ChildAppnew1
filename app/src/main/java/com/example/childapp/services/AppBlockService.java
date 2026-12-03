@@ -338,7 +338,6 @@ public class AppBlockService extends AccessibilityService {
         commandsListener = new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
-                // 1. Instant Block toggle
                 boolean instant = Boolean.TRUE.equals(snapshot.child("instantBlock").getValue(Boolean.class));
                 boolean prevInstant = prefsHelper.isInstantBlockEnabled();
                 prefsHelper.setInstantBlockEnabled(instant);
@@ -359,7 +358,6 @@ public class AppBlockService extends AccessibilityService {
                     });
                 }
 
-                // 2. Accessibility Screen Mirroring fallback toggle
                 DataSnapshot mirrorSnap = snapshot.child("screenMirror");
                 boolean mirrorActive = false;
                 if (mirrorSnap.getValue() instanceof Boolean) {
@@ -1111,7 +1109,6 @@ public class AppBlockService extends AccessibilityService {
             if (txt == null) return false;
             String currentUrl = txt.toString().trim().toLowerCase(Locale.ROOT);
 
-            // Typing in address bar -> wait until navigation commits
             if (isFocused || TextUtils.isEmpty(currentUrl) || currentUrl.contains(" ") || !currentUrl.contains(".")) {
                 return false;
             }
@@ -1218,7 +1215,6 @@ public class AppBlockService extends AccessibilityService {
                     firebaseHelper.sendAlert(deviceId, "WEB_BLOCKED", "ক্ষতিকর সাইট ব্লক (" + reason + "): " + url);
                 }
             }
-            // Navigate back out of blocked page first to avoid infinite loop, then show overlay
             performGlobalAction(GLOBAL_ACTION_BACK);
             mainHandler.postDelayed(() -> blockAppNow(browserPkg, REASON_WEB_BLOCKED), 180L);
             return true;
@@ -1503,7 +1499,7 @@ public class AppBlockService extends AccessibilityService {
 
         String todayShort = new SimpleDateFormat("EEE", Locale.US).format(new Date()).toUpperCase(Locale.US);
         for (String slot : multiSchedulesCache) {
-            String[] parts = slot.split("\|");
+            String[] parts = slot.split("\\|");
             if (parts.length >= 2) {
                 String days = parts.length >= 3 ? parts[2].toUpperCase(Locale.US) : "ALL";
                 if (days.contains("ALL") || days.contains(todayShort)) {
