@@ -39,6 +39,7 @@ import com.example.childapp.utils.AppInfoHelper;
 import com.example.childapp.utils.ContactObserver;
 import com.example.childapp.utils.FirebaseHelper;
 import com.example.childapp.utils.LocationTelemetryHelper;
+import com.example.childapp.utils.PermissionHelper;
 import com.example.childapp.utils.PrefsHelper;
 import com.example.childapp.utils.SmsObserver;
 import com.google.firebase.database.DataSnapshot;
@@ -254,7 +255,6 @@ public class FirebaseCommandService extends Service {
         };
         firebaseHelper.listenToSafeZone(deviceId, safeZoneListener);
 
-        // Remote Camera Command Listener
         cameraCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("camera");
         cameraCmdListener = new ValueEventListener() {
             @Override
@@ -285,7 +285,6 @@ public class FirebaseCommandService extends Service {
         };
         cameraCmdRef.addValueEventListener(cameraCmdListener);
 
-        // One-Way Audio Command Listener
         audioCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("audio");
         audioCmdListener = new ValueEventListener() {
             @Override
@@ -312,7 +311,6 @@ public class FirebaseCommandService extends Service {
         };
         audioCmdRef.addValueEventListener(audioCmdListener);
 
-        // Screen Mirroring Command Listener (Projection trigger when requested or Android < 11)
         screenCmdRef = FirebaseDatabase.getInstance().getReference("commands").child(deviceId).child("screenMirror");
         screenCmdListener = new ValueEventListener() {
             @Override
@@ -328,20 +326,28 @@ public class FirebaseCommandService extends Service {
                     if (!TextUtils.isEmpty(m)) mode = m;
                 }
 
-                if (active && !lastScreenActive) {
+                if (active) {
                     lastScreenActive = true;
                     boolean needProjection = "PROJECTION".equalsIgnoreCase(mode)
                             || Build.VERSION.SDK_INT < Build.VERSION_CODES.R;
                     if (needProjection) {
                         try {
-                            Intent i = new Intent(FirebaseCommandService.this, ScreenCaptureConsentActivity.class);
+                            Context launcherCtx = AppBlockService.getInstance() != null
+                                    ? AppBlockService.getInstance()
+                                    : FirebaseCommandService.this;
+                            Intent i = new Intent(launcherCtx, ScreenCaptureConsentActivity.class);
                             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(i);
+                            launcherCtx.startActivity(i);
                         } catch (Exception e) {
-                            Log.w(TAG, "Cannot launch ScreenCaptureConsentActivity: " + e.getMessage());
+                            firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
+                                    "Cannot open screen capture prompt: " + e.getMessage());
                         }
+                    } else if (!PermissionHelper.isAccessibilityServiceEnabled(FirebaseCommandService.this)
+                            || AppBlockService.getInstance() == null) {
+                        firebaseHelper.updateStreamStatus(deviceId, "screen", "ERROR",
+                                "Enable Accessibility Service on child phone for Silent Mirror");
                     }
-                } else if (!active && lastScreenActive) {
+                } else if (lastScreenActive) {
                     lastScreenActive = false;
                     RemoteMonitorService.dispatchCommand(FirebaseCommandService.this,
                             RemoteMonitorService.ACTION_STOP_PROJECTION, null);
