@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class LocationTelemetryHelper {
 
@@ -107,52 +108,39 @@ public class LocationTelemetryHelper {
             } catch (Exception ignored) {}
         }
 
-        if (best != null && (System.currentTimeMillis() - best.getTime()) < 5 * 60_000L) {
+        // Deliver last known location immediately so parent map never stalls on "Waiting..."
+        if (best != null) {
             callback.onLocationReady(best.getLatitude(), best.getLongitude(), best.getAccuracy());
-            return;
+            if ((System.currentTimeMillis() - best.getTime()) < 60_000L) {
+                return;
+            }
         }
 
-        String chosenProvider = null;
+        // Request fresh location from all active providers (preferring fast indoor Network/Fused first)
+        final AtomicBoolean freshDelivered = new AtomicBoolean(false);
         for (String p : providers) {
             try {
-                if (lm.getAllProviders().contains(p) && lm.isProviderEnabled(p)) {
-                    chosenProvider = p;
-                    break;
+                if (!lm.getAllProviders().contains(p) || !lm.isProviderEnabled(p)) continue;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    lm.getCurrentLocation(p, null, context.getMainExecutor(), loc -> {
+                        if (loc != null && freshDelivered.compareAndSet(false, true)) {
+                            callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy());
+                        }
+                    });
+                } else {
+                    lm.requestSingleUpdate(p, new LocationListener() {
+                        @Override public void onLocationChanged(@NonNull Location loc) {
+                            if (freshDelivered.compareAndSet(false, true)) {
+                                callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy());
+                            }
+                        }
+                        @Override public void onStatusChanged(String pr, int s, Bundle e) {}
+                        @Override public void onProviderEnabled(@NonNull String pr) {}
+                        @Override public void onProviderDisabled(@NonNull String pr) {}
+                    }, Looper.getMainLooper());
                 }
             } catch (Exception ignored) {}
-        }
-
-        if (chosenProvider == null) {
-            if (best != null) {
-                callback.onLocationReady(best.getLatitude(), best.getLongitude(), best.getAccuracy());
-            }
-            return;
-        }
-
-        final Location fallback = best;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                lm.getCurrentLocation(chosenProvider, null, context.getMainExecutor(), loc -> {
-                    if (loc != null) {
-                        callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy());
-                    } else if (fallback != null) {
-                        callback.onLocationReady(fallback.getLatitude(), fallback.getLongitude(), fallback.getAccuracy());
-                    }
-                });
-            } else {
-                lm.requestSingleUpdate(chosenProvider, new LocationListener() {
-                    @Override public void onLocationChanged(@NonNull Location loc) {
-                        callback.onLocationReady(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy());
-                    }
-                    @Override public void onStatusChanged(String p, int s, Bundle e) {}
-                    @Override public void onProviderEnabled(@NonNull String p) {}
-                    @Override public void onProviderDisabled(@NonNull String p) {}
-                }, Looper.getMainLooper());
-            }
-        } catch (Exception ignored) {
-            if (fallback != null) {
-                callback.onLocationReady(fallback.getLatitude(), fallback.getLongitude(), fallback.getAccuracy());
-            }
         }
     }
 
