@@ -123,4 +123,13 @@ public class LinkDeviceActivity extends AppCompatActivity {
         btnLinkDevice.setEnabled(!loading);
         etLinkCode.setEnabled(!loading);
     }
+    private void openDashboardAndClearStack() {
+        Class<?> target = PermissionHelper.hasAllPermissions(this)
+                ? YouTubePlayerActivity.class
+                : PermissionsActivity.class;
+        Intent intent = new Intent(LinkDeviceActivity.this, target);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
+    }
 }
