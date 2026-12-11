@@ -234,4 +234,13 @@ public class PermissionsActivity extends AppCompatActivity {
 
         btnContinue.setEnabled(acc && usage && admin && notif);
     }
+
+private void proceedToNextScreen() {
+        prefsHelper.setSetupComplete(true);
+        Class<?> next = prefsHelper.isDeviceLinked() ? YouTubePlayerActivity.class : ChildAuthActivity.class;
+        Intent intent = new Intent(this, next);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
 }
+}    
