@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0B0B0F"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <Spacer
+            android:layout_width="match_parent"
+            android:layout_height="32dp" />
+
+        <ImageView
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/ic_shield_lock"
+            app:tint="#FF2E4C" />
+
+        <TextView
+            android:id="@+id/tvChildAuthTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Create Account"
+            android:textColor="#FFFFFF"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvChildAuthSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:text="Sign up or log in with your Gmail to watch videos and sync family controls."
+            android:textColor="#A1A1B5"
+            android:textSize="13sp" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:hint="Gmail / Email"
+            android:textColorHint="#A1A1B5"
+            app:boxBackgroundColor="#1C1C26"
+            app:boxStrokeColor="#FF2E4C"
+            app:hintTextColor="#FF2E4C">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etChildEmail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textEmailAddress"
+                android:textColor="#FFFFFF" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:hint="Password (min 6 characters)"
+            android:textColorHint="#A1A1B5"
+            app:boxBackgroundColor="#1C1C26"
+            app:boxStrokeColor="#FF2E4C"
+            app:endIconMode="password_toggle"
+            app:endIconTint="#A1A1B5"
+            app:hintTextColor="#FF2E4C">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etChildPassword"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textPassword"
+                android:textColor="#FFFFFF" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <ProgressBar
+            android:id="@+id/progressChildAuth"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnChildAuthSubmit"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="22dp"
+            android:text="Create Account"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            app:backgroundTint="#FF2E4C"
+            app:cornerRadius="12dp" />
+
+        <TextView
+            android:id="@+id/tvToggleAuthMode"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:padding="8dp"
+            android:text="Already have an account? Sign In"
+            android:textColor="#60A5FA"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnUseLinkCode"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="24dp"
+            android:text="Pair with 6-Digit Parent Code Instead"
+            android:textAllCaps="false"
+            android:textColor="#A1A1B5"
+            app:cornerRadius="12dp"
+            app:strokeColor="#2E2E3E" />
+
+    </LinearLayout>
+</ScrollView>
