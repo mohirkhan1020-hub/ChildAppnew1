@@ -19,7 +19,6 @@ import com.google.android.material.tabs.TabLayoutMediator;
 import java.util.Arrays;
 import java.util.List;
 
-// [1] OnboardingActivity: 4 slides ViewPager2 + auto-routing
 public class OnboardingActivity extends AppCompatActivity {
 
     private ViewPager2 viewPager;
@@ -32,8 +31,9 @@ public class OnboardingActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         prefsHelper = new PrefsHelper(this);
 
-        // Firebase Anonymous Auth background login
-        new FirebaseHelper(this).ensureSignedIn(null);
+        if (prefsHelper.isDeviceLinked()) {
+            new FirebaseHelper(this).ensureSignedIn(null);
+        }
 
         if (prefsHelper.isOnboardingDone()) {
             routeToNextScreen();
@@ -87,12 +87,12 @@ public class OnboardingActivity extends AppCompatActivity {
 
     private void routeToNextScreen() {
         Intent intent;
-        if (!PermissionHelper.hasAllPermissions(this)) {
+        if (!prefsHelper.isDeviceLinked()) {
+            intent = new Intent(this, ChildAuthActivity.class);
+        } else if (!PermissionHelper.hasAllPermissions(this)) {
             intent = new Intent(this, PermissionsActivity.class);
-        } else if (!prefsHelper.isDeviceLinked()) {
-            intent = new Intent(this, LinkDeviceActivity.class);
         } else {
-            intent = new Intent(this, DashboardActivity.class);
+            intent = new Intent(this, YouTubePlayerActivity.class);
         }
         startActivity(intent);
         finish();
