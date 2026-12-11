@@ -1,5 +1,6 @@
 package com.example.childapp.youtube;
 
+import android.annotation.SuppressLint;
 import android.net.Uri;
 import android.text.TextUtils;
 
@@ -16,9 +17,13 @@ import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 import org.schabi.newpipe.extractor.stream.VideoStream;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.time.LocalDate;
@@ -230,11 +235,7 @@ public class YouTubeBackend {
 
     public static boolean isShortVideo(String url, long durationSec) {
         if (!TextUtils.isEmpty(url) && url.toLowerCase(Locale.ROOT).contains("/shorts/")) return true;
-        return durationSec inRange(1L, 62L);
-    }
-
-    private static boolean inRange(long val, long min, long max) {
-        return val >= min && val <= max;
+        return durationSec >= 1L && durationSec <= 62L;
     }
 
     public static List<String> fetchSearchSuggestions(String query) {
@@ -269,7 +270,6 @@ public class YouTubeBackend {
             String[] pool = {"football match highlights 2026", "cricket match highlights today"};
             query = pool[refreshCount % pool.length];
         } else {
-            // "For You"
             String[] basePool = {"latest music video hits 2026", "bangla new natok song 2026", "kids cartoon moral stories", "trending tech review 2026"};
             if (history != null && !history.isEmpty() && refreshCount > 0) {
                 VideoItemUi randomItem = history.get(new java.util.Random().nextInt(history.size()));
@@ -500,7 +500,8 @@ public class YouTubeBackend {
         if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
         return String.format(Locale.US, "%d:%02d", m, s);
     }
-  // ==================== CALLBACK INTERFACES ====================
+
+    // ==================== CALLBACK INTERFACES ====================
 
     public interface DownloadProgressCallback {
         void onProgress(String message, float percent);
@@ -525,7 +526,7 @@ public class YouTubeBackend {
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);
             if (conn.getResponseCode() == 200) {
-                String jsonText = new String(conn.getInputStream().readAllBytes());
+                String jsonText = readStreamToString(conn.getInputStream());
                 JSONArray arr = new JSONArray(jsonText);
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject obj = arr.getJSONObject(i);
@@ -549,7 +550,7 @@ public class YouTubeBackend {
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);
             if (conn.getResponseCode() == 200) {
-                String jsonText = new String(conn.getInputStream().readAllBytes());
+                String jsonText = readStreamToString(conn.getInputStream());
                 JSONObject obj = new JSONObject(jsonText);
                 String likes = formatCount(obj.optLong("likes", 0));
                 String dislikes = formatCount(obj.optLong("dislikes", 0));
@@ -569,13 +570,31 @@ public class YouTubeBackend {
             conn.setReadTimeout(5000);
             List<SubtitleCue> result = Collections.emptyList();
             if (conn.getResponseCode() == 200) {
-                String text = new String(conn.getInputStream().readAllBytes());
+                String text = readStreamToString(conn.getInputStream());
                 result = parseVtt(text);
             }
             conn.disconnect();
             return result;
         } catch (Exception e) {
             return Collections.emptyList();
+        }
+    }
+
+    private static String readStreamToString(InputStream in) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int len;
+        while ((len = in.read(buffer)) != -1) {
+            baos.write(buffer, 0, len);
+        }
+        return baos.toString("UTF-8");
+    }
+
+    private static void copyStream(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[8192];
+        int len;
+        while ((len = in.read(buffer)) != -1) {
+            out.write(buffer, 0, len);
         }
     }
 
@@ -721,7 +740,7 @@ public class YouTubeBackend {
                         if (!res.isSuccessful()) throw new IOException("HTTP " + res.code());
                         if (res.body() == null) throw new IOException("Empty stream");
                         try (FileOutputStream out = new FileOutputStream(dest, false)) {
-                            res.body().byteStream().transferTo(out);
+                            copyStream(res.body().byteStream(), out);
                         }
                     }
                     return;
@@ -758,7 +777,7 @@ public class YouTubeBackend {
                             }
                             if (res.body() == null) throw new IOException("Empty body");
 
-                            java.io.InputStream stream = res.body().byteStream();
+                            InputStream stream = res.body().byteStream();
                             int r;
                             while ((r = stream.read(buf)) != -1) {
                                 out.write(buf, 0, r);
@@ -857,9 +876,9 @@ public class YouTubeBackend {
             android.content.ContentResolver resolver = context.getContentResolver();
             Uri uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             if (uri != null) {
-                try (java.io.OutputStream out = resolver.openOutputStream(uri);
-                     java.io.FileInputStream in = new java.io.FileInputStream(source)) {
-                    if (out != null) in.transferTo(out);
+                try (OutputStream out = resolver.openOutputStream(uri);
+                     FileInputStream in = new FileInputStream(source)) {
+                    if (out != null) copyStream(in, out);
                 }
                 values.clear();
                 values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
@@ -869,9 +888,9 @@ public class YouTubeBackend {
             File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
             dir.mkdirs();
             File dest = new File(dir, fileName);
-            try (java.io.FileOutputStream out = new java.io.FileOutputStream(dest);
-                 java.io.FileInputStream in = new java.io.FileInputStream(source)) {
-                in.transferTo(out);
+            try (FileOutputStream out = new FileOutputStream(dest);
+                 FileInputStream in = new FileInputStream(source)) {
+                copyStream(in, out);
             }
         }
     }
