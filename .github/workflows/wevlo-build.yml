@@ -38,8 +38,8 @@ jobs:
               if os.path.isfile(gp):
                   txt = open(gp, encoding="utf-8").read()
                   if gname.endswith(".kts"):
-                      txt = re.sub(r'versionCode\s*=\s*\d+', f'versionCode = {vc}', txt)
-                      txt = re.sub(r'versionName\s*=\s*"[^"]*"', f'versionName = "{vn}"', txt)
+                      txt = re.sub(r'versionCode\s*=\\s*\d+', f'versionCode = {vc}', txt)
+                      txt = re.sub(r'versionName\s*=\\s*"[^"]*"', f'versionName = "{vn}"', txt)
                   else:
                       txt = re.sub(r'versionCode\s+\d+', f'versionCode {vc}', txt)
                       txt = re.sub(r'versionName\s+["\x27][^"\x27]*["\x27]', f'versionName "{vn}"', txt)
@@ -203,10 +203,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mapfile -t FILES < <(find wevlo_signed_out -type f ( -name "*.apk" -o -name "*.aab" ) 2>/dev/null)
-          if [ ${#FILES[@]} -gt 0 ]; then
-            TAG="v3.1-${{ github.run_number }}"
-            gh release create "$TAG" "${FILES[@]}" --title "$TAG" --notes "Built with Wevlo (Fixed Keystore)" || gh release upload "$TAG" "${FILES[@]}" --clobber
+          shopt -s nullglob
+          FILES=(wevlo_signed_out/*.apk wevlo_signed_out/*.aab)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No output APK or AAB files found in wevlo_signed_out"
+            exit 1
+          fi
+          VN="4.1"
+          if [ -f "version.json" ]; then
+            VN=$(jq -r '.versionName // "4.1"' version.json 2>/dev/null || echo "4.1")
+          fi
+          TAG="v${VN}-${{ github.run_number }}"
+          echo "Publishing release with tag: $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" --title "$TAG" --notes "Built with Wevlo Studio" || gh release upload "$TAG" "${FILES[@]}" --clobber
           fi
       - name: Upload Failure Log
         if: failure()
