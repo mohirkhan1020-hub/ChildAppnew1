@@ -13,6 +13,7 @@ import com.example.childapp.R;
 import com.example.childapp.services.FirebaseCommandService;
 import com.example.childapp.utils.AppInfoHelper;
 import com.example.childapp.utils.FirebaseHelper;
+import com.example.childapp.utils.PermissionHelper;
 import com.example.childapp.utils.PrefsHelper;
 import com.example.childapp.workers.ReportUploadWorker;
 import com.example.childapp.workers.TimeLimitWorker;
@@ -112,7 +113,10 @@ public class LinkDeviceActivity extends AppCompatActivity {
     }
 
     private void openDashboardAndClearStack() {
-        Intent intent = new Intent(LinkDeviceActivity.this, DashboardActivity.class);
+        Class<?> target = PermissionHelper.hasAllPermissions(this)
+                ? YouTubePlayerActivity.class
+                : PermissionsActivity.class;
+        Intent intent = new Intent(LinkDeviceActivity.this, target);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(intent);
         finish();
@@ -122,14 +126,5 @@ public class LinkDeviceActivity extends AppCompatActivity {
         progressLinking.setVisibility(loading ? View.VISIBLE : View.GONE);
         btnLinkDevice.setEnabled(!loading);
         etLinkCode.setEnabled(!loading);
-    }
-    private void openDashboardAndClearStack() {
-        Class<?> target = PermissionHelper.hasAllPermissions(this)
-                ? YouTubePlayerActivity.class
-                : PermissionsActivity.class;
-        Intent intent = new Intent(LinkDeviceActivity.this, target);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        startActivity(intent);
-        finish();
     }
 }
