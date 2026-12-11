@@ -1,7 +1,7 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
     id 'com.google.gms.google-services'
-    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 android {
@@ -12,7 +12,7 @@ android {
         applicationId "com.example.childapp"
         minSdk 24
         targetSdk 34
-        versionCode 6
+        versionCode 5
         versionName "4.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -20,6 +20,10 @@ android {
 
     buildFeatures {
         compose true
+    }
+
+    composeOptions {
+        kotlinCompilerExtensionVersion '1.5.14'
     }
 
     buildTypes {
@@ -33,6 +37,10 @@ android {
         coreLibraryDesugaringEnabled true
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
     }
 
     packaging {
