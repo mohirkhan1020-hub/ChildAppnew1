@@ -586,4 +586,75 @@ public class FirebaseHelper {
         if (!key.contains(".")) return key.replace("_", ".");
         return key;
     }
+    // ==================== CHILD EMAIL SIGNUP / LOGIN ====================
+
+    public void signUpOrSignInWithEmail(boolean isSignUp, @NonNull String rawEmail,
+                                        @NonNull String password, @NonNull String deviceName,
+                                        @NonNull LinkCallback callback) {
+        String cleanEmail = rawEmail.trim().toLowerCase(Locale.US);
+        if (TextUtils.isEmpty(cleanEmail) || TextUtils.isEmpty(password)) {
+            callback.onFailure("Email and password are required");
+            return;
+        }
+
+        if (isSignUp) {
+            auth.createUserWithEmailAndPassword(cleanEmail, password)
+                    .addOnSuccessListener(res -> {
+                        String uid = res.getUser() != null ? res.getUser().getUid() : String.valueOf(System.currentTimeMillis());
+                        registerEmailDeviceInDb(uid, cleanEmail, deviceName, callback);
+                    })
+                    .addOnFailureListener(e -> callback.onFailure(e.getMessage() != null ? e.getMessage() : "Sign up failed"));
+        } else {
+            auth.signInWithEmailAndPassword(cleanEmail, password)
+                    .addOnSuccessListener(res -> {
+                        String uid = res.getUser() != null ? res.getUser().getUid() : String.valueOf(System.currentTimeMillis());
+                        registerEmailDeviceInDb(uid, cleanEmail, deviceName, callback);
+                    })
+                    .addOnFailureListener(e -> callback.onFailure(e.getMessage() != null ? e.getMessage() : "Sign in failed"));
+        }
+    }
+
+    private void registerEmailDeviceInDb(@NonNull String uid, @NonNull String cleanEmail,
+                                         @NonNull String deviceName, @NonNull LinkCallback callback) {
+        String lookupKey = "email_" + sanitizePackageKey(cleanEmail);
+        DatabaseReference lookupRef = rootRef.child("linkCodes").child(lookupKey);
+
+        lookupRef.addListenerForSingleValueEvent(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                String existingId = snapshot.child("deviceId").getValue(String.class);
+                String deviceId = !TextUtils.isEmpty(existingId)
+                        ? existingId
+                        : "dev_" + uid.substring(0, Math.min(14, uid.length()));
+
+                Map<String, Object> lookupData = new HashMap<>();
+                lookupData.put("deviceId", deviceId);
+                lookupData.put("email", cleanEmail);
+                lookupData.put("deviceName", deviceName);
+                lookupData.put("uid", uid);
+                lookupData.put("createdAt", ServerValue.TIMESTAMP);
+                lookupRef.updateChildren(lookupData);
+
+                Map<String, Object> devMeta = new HashMap<>();
+                devMeta.put("deviceName", deviceName);
+                devMeta.put("childEmail", cleanEmail);
+                devMeta.put("linked", true);
+                devMeta.put("lastSeen", ServerValue.TIMESTAMP);
+
+                rootRef.child("devices").child(deviceId).updateChildren(devMeta)
+                        .addOnSuccessListener(unused -> {
+                            uploadEvent(deviceId, AppInfoHelper.getTodayDateKey(),
+                                    "DEVICE_LINKED", "Account Registered",
+                                    cleanEmail + " (" + deviceName + ")");
+                            callback.onSuccess(deviceId);
+                        })
+                        .addOnFailureListener(e -> callback.onFailure("Database error: " + e.getMessage()));
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {
+                callback.onFailure("Database error: " + error.getMessage());
+            }
+        });
+    }
 }
