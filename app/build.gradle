@@ -12,7 +12,7 @@ android {
         applicationId "com.example.childapp"
         minSdk 24
         targetSdk 34
-        versionCode 9
+        versionCode 10
         versionName "4.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -53,7 +53,7 @@ android {
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
 
-    // বিদ্যমান ChildApp লাইব্রেরিসমূহ
+    // ChildApp core dependencies
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
