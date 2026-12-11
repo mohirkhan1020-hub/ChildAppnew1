@@ -1,6 +1,5 @@
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
     id 'com.google.gms.google-services'
 }
 
@@ -12,18 +11,10 @@ android {
         applicationId "com.example.childapp"
         minSdk 24
         targetSdk 34
-        versionCode 11
-        versionName "4.1"
+        versionCode 5
+        versionName "4.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    buildFeatures {
-        compose true
-    }
-
-    composeOptions {
-        kotlinCompilerExtensionVersion '1.5.14'
     }
 
     buildTypes {
@@ -39,10 +30,6 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = '17'
-    }
-
     packaging {
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
@@ -51,37 +38,35 @@ android {
 }
 
 dependencies {
+    // Java 17 NewPipeExtractor ও nio সাপোর্টের জন্য
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
 
-    // ChildApp core dependencies
-    implementation 'androidx.core:core-ktx:1.13.1'
+    // UI ও AndroidX লাইব্রেরিসমূহ
+    implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.viewpager2:viewpager2:1.1.0'
     implementation 'androidx.lifecycle:lifecycle-viewmodel:2.8.4'
     implementation 'androidx.lifecycle:lifecycle-livedata:2.8.4'
     implementation 'androidx.work:work-runtime:2.9.1'
 
-    // Firebase
+    // Firebase (Auth & Realtime Database)
     implementation platform('com.google.firebase:firebase-bom:33.5.1')
     implementation 'com.google.firebase:firebase-database'
     implementation 'com.google.firebase:firebase-auth'
 
-    // YouTube UI (Jetpack Compose + Material 3 + PullRefresh)
-    implementation platform('androidx.compose:compose-bom:2024.06.00')
-    implementation 'androidx.activity:activity-compose:1.9.3'
-    implementation 'androidx.compose.ui:ui'
-    implementation 'androidx.compose.foundation:foundation'
-    implementation 'androidx.compose.material:material'
-    implementation 'androidx.compose.material3:material3'
-    implementation 'androidx.compose.material:material-icons-extended'
+    // Image Loader (Glide for Java)
+    implementation 'com.github.bumptech.glide:glide:4.16.0'
+    annotationProcessor 'com.github.bumptech.glide:compiler:4.16.0'
 
-    // YouTube Engine (Coil, NewPipeExtractor, OkHttp, Media3 ExoPlayer)
-    implementation 'io.coil-kt:coil-compose:2.7.0'
+    // YouTube Extractor & OkHttp
     implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
+    // Media3 ExoPlayer
     def media3Version = "1.4.1"
     implementation "androidx.media3:media3-exoplayer:$media3Version"
     implementation "androidx.media3:media3-exoplayer-hls:$media3Version"
